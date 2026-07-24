@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pipeline Crack Detection System</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --surface-hover: #334155;
+            --primary: #3b82f6;
+            --text: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent: #f59e0b; /* amber */
+            --danger: #ef4444; /* red */
+        }
+        body {
+            margin: 0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+        }
+        .container {
+            width: 100%;
+            max-width: 1000px;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+        header {
+            text-align: center;
+        }
+        h1 { margin: 0; font-size: 2.5rem; font-weight: 800; background: linear-gradient(to right, var(--text), var(--text-muted)); -webkit-background-clip: text; color: transparent; }
+        p.subtitle { color: var(--text-muted); margin-top: 0.5rem; }
+        .card {
+            background: var(--surface);
+            border-radius: 16px;
+            padding: 2rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+        .upload-area {
+            border: 2px dashed var(--text-muted);
+            border-radius: 12px;
+            padding: 3rem;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .upload-area:hover, .upload-area.dragover {
+            border-color: var(--primary);
+            background: rgba(59, 130, 246, 0.05);
+        }
+        input[type="file"] { display: none; }
+        
+        #results-container { display: none; }
+        .grid-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 2rem;
+        }
+        @media (max-width: 768px) { .grid-2 { grid-template-columns: 1fr; } }
+        
+        .preview-img {
+            width: 100%;
+            border-radius: 8px;
+            object-fit: cover;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        .defect-list {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .defect-item {
+            background: rgba(0,0,0,0.2);
+            padding: 1rem;
+            border-radius: 8px;
+            border-left: 4px solid var(--accent);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .defect-item.severe { border-left-color: var(--danger); }
+        .defect-title { font-weight: 600; text-transform: capitalize; font-size: 1.1rem; margin-bottom: 0.25rem;}
+        .defect-meta { font-size: 0.85rem; color: var(--text-muted); }
+        .defect-size { font-weight: bold; background: rgba(255,255,255,0.1); padding: 4px 8px; border-radius: 4px;}
+        
+        .loader {
+            display: none;
+            width: 48px;
+            height: 48px;
+            border: 4px solid var(--surface-hover);
+            border-bottom-color: var(--primary);
+            border-radius: 50%;
+            margin: 2rem auto;
+            animation: rotation 1s linear infinite;
+        }
+        @keyframes rotation { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Pipeline Inspection Dashboard</h1>
+            <p class="subtitle">AI-powered defect detection and physical size estimation</p>
+        </header>
+
+        <div class="card">
+            <div id="drop-zone" class="upload-area" onclick="document.getElementById('file-input').click()">
+                <div style="font-size: 3rem; margin-bottom: 1rem;">📷</div>
+                <h3 style="margin: 0;">Click or Drag & Drop Image</h3>
+                <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 0.5rem;">PNG, JPG up to 10MB</p>
+                <input type="file" id="file-input" accept="image/*">
+            </div>
+            
+            <div id="loader" class="loader"></div>
+        </div>
+
+        <div id="results-container" class="card">
+            <h2 style="margin-top: 0; margin-bottom: 1.5rem; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 1rem;">Analysis Results</h2>
+            <div class="grid-2">
+                <div>
+                    <h3 style="color: var(--text-muted); font-size: 0.9rem; text-transform: uppercase; margin-top: 0;">Analyzed Image</h3>
+                    <img id="preview" class="preview-img" src="" alt="Preview">
+                </div>
+                <div>
+                    <h3 style="color: var(--text-muted); font-size: 0.9rem; text-transform: uppercase; margin-top: 0;">Detected Defects (<span id="defect-count">0</span>)</h3>
+                    <div id="defect-list" class="defect-list">
+                        <!-- defects injected here -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const loader = document.getElementById('loader');
+        const resultsContainer = document.getElementById('results-container');
+        const preview = document.getElementById('preview');
+        const defectList = document.getElementById('defect-list');
+        const defectCount = document.getElementById('defect-count');
+
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => {
+            if(e.target.files.length) handleFile(e.target.files[0]);
+        });
+
+        async function handleFile(file) {
+            if (!file.type.startsWith('image/')) return alert('Please upload an image file.');
+            
+            preview.src = URL.createObjectURL(file);
+            
+            dropZone.style.display = 'none';
+            resultsContainer.style.display = 'none';
+            loader.style.display = 'block';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                // IMPORTANT: Use relative path /predict to work perfectly without hardcoded ports
+                const response = await fetch('/predict', { method: 'POST', body: formData });
+                const data = await response.json();
+                
+                if (data.defects) {
+                    renderDefects(data.defects);
+                    resultsContainer.style.display = 'block';
+                } else {
+                    alert('Error: ' + JSON.stringify(data));
+                }
+            } catch (err) {
+                alert('API Error: ' + err.message);
+            } finally {
+                loader.style.display = 'none';
+                dropZone.style.display = 'block';
+            }
+        }
+
+        function renderDefects(defects) {
+            defectCount.innerText = defects.length;
+            defectList.innerHTML = '';
+            
+            if (defects.length === 0) {
+                defectList.innerHTML = '<div style="color: #10b981; padding: 1rem; text-align: center; background: rgba(16,185,129,0.1); border-radius: 8px;">✅ No defects detected!</div>';
+                return;
+            }
+
+            defects.forEach(d => {
+                const isSevere = d.label.includes('shatter') || d.label.includes('fracture');
+                const w = parseFloat(d.physical_size_cm?.width || 0).toFixed(1);
+                const h = parseFloat(d.physical_size_cm?.height || 0).toFixed(1);
+                const conf = (d.confidence_pct).toFixed(1);
+                
+                const el = document.createElement('div');
+                el.className = `defect-item ${isSevere ? 'severe' : ''}`;
+                el.innerHTML = `
+                    <div>
+                        <div class="defect-title">${d.label}</div>
+                        <div class="defect-meta">Confidence: ${conf}%</div>
+                    </div>
+                    <div class="defect-size">${Math.max(w, h)} cm</div>
+                `;
+                defectList.appendChild(el);
+            });
+        }
+    </script>
+</body>
+</html>
