@@ -76,3 +76,14 @@ backend/temp_uploads/
 .vscode/
 .idea/
 .DS_Store
+
+# Data and models
+backend/venv_gpu/
+raw_datasets/
+data/
+runs/
+training_runs/
+valid/
+test/
+train/
+backend/dataset/

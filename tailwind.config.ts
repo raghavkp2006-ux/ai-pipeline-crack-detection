@@ -12,7 +12,7 @@ const config: Config = {
         background: "var(--background)",
         foreground: "var(--foreground)",
         surface: "var(--surface)",
-        surfaceHover: "var(--surface-hover)",
+        "surface-hover": "var(--surface-hover)",
         border: "var(--border)",
         accent: {
           slate: "#475569",

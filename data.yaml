@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 3
+names: ['Defective', 'L Joint', 'T Joint']
+
+roboflow:
+  workspace: raghav-kapoor-by6n8
+  project: pvc-pipe-defect-t75a2
+  version: dataset
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/raghav-kapoor-by6n8/pvc-pipe-defect-t75a2/dataset/dataset

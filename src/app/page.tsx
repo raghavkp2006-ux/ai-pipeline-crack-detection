@@ -35,31 +35,7 @@ interface SessionRecord {
   timestamp: string;
 }
 
-// Mock Data
-const MOCK_DEFECTS: Defect[] = [
-  {
-    id: "d1",
-    label: "Transverse Crack",
-    confidence: 0.94,
-    size: "4.2cm",
-    severity: "High",
-    bbox: { x: 30, y: 40, w: 20, h: 5 },
-  },
-  {
-    id: "d2",
-    label: "Surface Scuff",
-    confidence: 0.62,
-    size: "1.1cm",
-    severity: "Low",
-    bbox: { x: 60, y: 70, w: 10, h: 10 },
-  }
-];
-
-const MOCK_HISTORY: SessionRecord[] = [
-  { id: "s1", imageName: "pipe_scan_042.jpg", defectType: "Transverse Crack", severity: "High", timestamp: "10:42 AM" },
-  { id: "s2", imageName: "pipe_scan_041.jpg", defectType: "None", severity: "Low", timestamp: "10:38 AM" },
-  { id: "s3", imageName: "pipe_scan_040.jpg", defectType: "Hairline Crack", severity: "Medium", timestamp: "10:31 AM" },
-];
+// No mock data - relies purely on /predict backend response
 
 export default function Dashboard() {
   const [file, setFile] = useState<File | null>(null);
@@ -68,6 +44,7 @@ export default function Dashboard() {
   const [analysisComplete, setAnalysisComplete] = useState(false);
   const [showOverlays, setShowOverlays] = useState(true);
   const [filterSeverity, setFilterSeverity] = useState<Severity | "All">("All");
+  const [isSimulated, setIsSimulated] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -79,11 +56,14 @@ export default function Dashboard() {
   };
 
   const [defects, setDefects] = useState<Defect[]>([]);
+  // Ephemeral history until Phase 4 (Persistence) is implemented. Resets on reload.
+  const [history, setHistory] = useState<SessionRecord[]>([]);
 
   const handleFileSelect = (selectedFile: File) => {
     setFile(selectedFile);
     setAnalysisComplete(false);
     setDefects([]);
+    setIsSimulated(false);
   };
 
   const analyzeFile = async () => {
@@ -93,11 +73,27 @@ export default function Dashboard() {
     setUploadProgress(10);
     setDefects([]);
 
+    // Extract natural image dimensions dynamically for accurate bounding box calculation
+    // Note: Assuming a fixed 640x480 breaks for varying aspect ratios!
+    const getImgDimensions = (file: File): Promise<{w: number, h: number}> => {
+      return new Promise((resolve) => {
+        const img = new window.Image();
+        const objectUrl = URL.createObjectURL(file);
+        img.onload = () => {
+          resolve({ w: img.naturalWidth, h: img.naturalHeight });
+          URL.revokeObjectURL(objectUrl);
+        };
+        img.src = objectUrl;
+      });
+    };
+
     const formData = new FormData();
     formData.append("file", file);
 
     try {
       setUploadProgress(40);
+      const imgDimensions = await getImgDimensions(file);
+      
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8080";
       const res = await fetch(`${apiUrl}/predict`, {
         method: "POST",
@@ -106,17 +102,25 @@ export default function Dashboard() {
       setUploadProgress(80);
       const data = await res.json();
       
-      if (data.defects) {
-        // Map backend format to frontend Defect format
+      let topSeverity: Severity = "Low";
+      let topDefectType = "None";
+
+      if (data.defects && data.defects.length > 0) {
+        // Map backend format to frontend Defect format using real natural dimensions
         const parsed = data.defects.map((d: any, idx: number) => {
-          const x = (d.bbox_pixels[0] / 640) * 100;
-          const y = (d.bbox_pixels[1] / 480) * 100;
-          const w = ((d.bbox_pixels[2] - d.bbox_pixels[0]) / 640) * 100;
-          const h = ((d.bbox_pixels[3] - d.bbox_pixels[1]) / 480) * 100;
+          const x = (d.bbox_pixels[0] / imgDimensions.w) * 100;
+          const y = (d.bbox_pixels[1] / imgDimensions.h) * 100;
+          const w = ((d.bbox_pixels[2] - d.bbox_pixels[0]) / imgDimensions.w) * 100;
+          const h = ((d.bbox_pixels[3] - d.bbox_pixels[1]) / imgDimensions.h) * 100;
           
           let severity: Severity = "Low";
           if (d.label.includes("shatter") || d.label.includes("fracture")) severity = "High";
           else if (d.label.includes("crack")) severity = "Medium";
+
+          if (severity === "High" || (severity === "Medium" && topSeverity === "Low")) {
+             topSeverity = severity;
+             topDefectType = d.label;
+          }
 
           return {
             id: `api_${idx}`,
@@ -127,11 +131,26 @@ export default function Dashboard() {
             bbox: { x, y, w, h }
           };
         });
+        
         setDefects(parsed);
       }
+      
+      // Append to ephemeral local history
+      setHistory(prev => [{
+        id: `s_${Date.now()}`,
+        imageName: file.name,
+        defectType: topDefectType,
+        severity: topSeverity,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }, ...prev]);
+
       setUploadProgress(100);
       setAnalysisComplete(true);
+      setIsSimulated(data.simulated === true);
       toast.success(`Analysis complete. Found ${data.defects?.length || 0} defects.`);
+      if (data.simulated === true) {
+        toast.warning("⚠️ Model unavailable — this result is SIMULATED, not a real detection.");
+      }
     } catch (err: any) {
       toast.error("API Error: " + err.message);
     } finally {
@@ -152,7 +171,10 @@ export default function Dashboard() {
           },
           body: JSON.stringify({
             image_name: file.name,
-            defects: defects
+            defects: defects,
+            simulated: isSimulated,
+            model_version: "YOLOv11n (nano)",
+            dataset_note: "Trained on merged public datasets (sewer inspection, Roboflow PVC Pipe Defect, Plastic Defects) as pretraining warm-start; rover-specific fine-tuning pending."
           })
         });
 
@@ -186,7 +208,7 @@ export default function Dashboard() {
     }
   };
 
-  const filteredHistory = MOCK_HISTORY.filter(h => filterSeverity === "All" || h.severity === filterSeverity);
+  const filteredHistory = history.filter(h => filterSeverity === "All" || h.severity === filterSeverity);
 
   return (
     <div className="min-h-screen bg-background text-foreground p-6 md:p-12 font-sans selection:bg-accent-slate/30">
@@ -201,13 +223,18 @@ export default function Dashboard() {
         {analysisComplete && (
           <button 
             onClick={generateReport}
-            className="group relative inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium text-white transition-all bg-accent-slate hover:bg-slate-600 rounded-lg overflow-hidden"
+            disabled={isSimulated}
+            title={isSimulated ? "Cannot generate report from simulated data" : undefined}
+            className={cn(
+              "group relative inline-flex items-center justify-center gap-2 px-6 py-2.5 text-sm font-medium text-white transition-all rounded-lg overflow-hidden",
+              isSimulated ? "bg-slate-700 opacity-50 cursor-not-allowed" : "bg-accent-slate hover:bg-slate-600"
+            )}
           >
             <span className="relative z-10 flex items-center gap-2">
               <FileText className="w-4 h-4" />
               Generate PDF Report
             </span>
-            <div className="absolute inset-0 h-full w-0 bg-white/10 transition-all duration-300 ease-out group-hover:w-full"></div>
+            {!isSimulated && <div className="absolute inset-0 h-full w-0 bg-white/10 transition-all duration-300 ease-out group-hover:w-full"></div>}
           </button>
         )}
       </header>
@@ -219,9 +246,7 @@ export default function Dashboard() {
           
           {/* Upload Zone */}
           {!analysisComplete && (
-            <motion.div 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
+            <div 
               className="w-full bg-surface border-2 border-border rounded-2xl p-6"
             >
               <input 
@@ -292,7 +317,7 @@ export default function Dashboard() {
                   <p className="text-sm text-slate-400 mt-3">{uploadProgress}% complete</p>
                 </div>
               )}
-            </motion.div>
+            </div>
           )}
 
           {/* Analysis Viewer */}
@@ -307,6 +332,11 @@ export default function Dashboard() {
                   <h2 className="font-semibold flex items-center gap-2">
                     <Layers className="w-4 h-4 text-slate-400" />
                     Analysis Viewer
+                    {isSimulated && (
+                      <span className="ml-2 px-2 py-0.5 text-[10px] font-bold bg-accent-red/20 text-accent-red border border-accent-red/30 rounded">
+                        SIMULATED — NOT REAL DATA
+                      </span>
+                    )}
                   </h2>
                   <button 
                     onClick={() => setShowOverlays(!showOverlays)}

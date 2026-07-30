@@ -65,13 +65,13 @@ def train_pipeline_model(
             batch=batch_size,
             project=project_dir,
             name=name,
-            device='auto', # Automatically select GPU if available, else CPU
-            hsv_s=0.3,     # Handle glare/lighting variances
+            device='cpu',  # Forced to 'cpu' due to PyTorch incompatibility with RTX 5050 (sm_120)
+            hsv_s=0.3,
             hsv_v=0.4,
             fliplr=0.5,
             mosaic=1.0,
-            plots=True,    # Generate training metric plots
-            save=True      # Save weights
+            plots=True,
+            save=True
         )
         
         # Extract path to best weights

@@ -1,3 +1,11 @@
+"""
+Simulation Mode Notice:
+Simulation mode is strictly for local dev/testing without a trained model file present.
+It must be explicitly enabled via DCS_ALLOW_SIMULATION=true in your environment.
+It must NEVER be enabled in any deployed/production environment because it silently 
+fabricates defect detections, which is a critical risk.
+"""
+
 import os
 from dotenv import load_dotenv
 
@@ -23,17 +31,41 @@ except ImportError:
 # Path to the trained YOLOv11 model (loaded securely via env variable)
 MODEL_PATH = os.getenv("CRACK_MODEL_PATH", "best.pt")
 
+class ModelNotAvailableError(Exception):
+    pass
+
+MODEL_LOAD_ERROR: Union[str, None] = None
+ALLOW_SIMULATION: bool = os.getenv("DCS_ALLOW_SIMULATION", "false").lower() == "true"
+
 # Load model if it exists
 model = None
-if ULTRALYTICS_AVAILABLE and os.path.exists(MODEL_PATH):
-    # Load YOLOv11 model
-    # Note: Ultralytics uses the same YOLO class for v8, v9, v10, v11
-    model = YOLO(MODEL_PATH)
+if not ULTRALYTICS_AVAILABLE:
+    MODEL_LOAD_ERROR = "ultralytics not installed"
+elif not os.path.exists(MODEL_PATH):
+    MODEL_LOAD_ERROR = f"model file not found at {MODEL_PATH}"
 else:
-    print(f"Warning: YOLO model not found at {MODEL_PATH} or ultralytics not installed. Using simulation mode.")
+    try:
+        # Load YOLOv11 model
+        # Note: Ultralytics uses the same YOLO class for v8, v9, v10, v11
+        model = YOLO(MODEL_PATH)
+    except Exception as e:
+        MODEL_LOAD_ERROR = f"Exception from YOLO(): {str(e)}"
+
+if model is None:
+    print(f"Warning: YOLO model not loaded. Reason: {MODEL_LOAD_ERROR}. Simulation allowed: {ALLOW_SIMULATION}")
 
 
-def estimate_physical_size(pixel_w: int, pixel_h: int, distance_mm: float = 1000.0, focal_length_px: float = 800.0) -> Tuple[float, float]:
+def get_model_status() -> dict:
+    return {
+        "model_loaded": model is not None,
+        "model_path": MODEL_PATH,
+        "mode": "live" if model is not None else "simulation",
+        "model_load_error": MODEL_LOAD_ERROR,
+        "simulation_allowed": ALLOW_SIMULATION
+    }
+
+
+def estimate_physical_size(pixel_w: int, pixel_h: int) -> Tuple[float, float]:
     """
     Calculates the estimated real-world physical width and height of a defect 
     using a camera calibration approach inspired by Co-UDlabs/sewer_defects.
@@ -46,13 +78,17 @@ def estimate_physical_size(pixel_w: int, pixel_h: int, distance_mm: float = 1000
     Args:
         pixel_w: Bounding box width in pixels.
         pixel_h: Bounding box height in pixels.
-        distance_mm: Distance from the camera to the pipe surface in millimeters.
-        focal_length_px: The camera's focal length represented in pixels.
         
     Returns:
-        Tuple containing the estimated (width_cm, height_cm) in centimeters.
+        A tuple of (physical_width_cm, physical_height_cm).
     """
-    # Calculate real-world dimensions in millimeters
+    # Read calibration from environment or fallback to defaults
+    distance_mm = float(os.getenv("ROVER_DISTANCE_MM", "1000.0"))
+    focal_length_px = float(os.getenv("ROVER_FOCAL_LENGTH_PX", "800.0"))
+
+    if focal_length_px <= 0:
+        return 0.0, 0.0
+        
     real_w_mm = (pixel_w * distance_mm) / focal_length_px
     real_h_mm = (pixel_h * distance_mm) / focal_length_px
     
@@ -96,10 +132,11 @@ def run_inference(image_input: Union[str, bytes]) -> Dict[str, Any]:
         image_h, image_w = image.shape[:2]
         annotated_image = image.copy()
     results_list = []
+    is_simulated = False
     
     if model is not None:
         # Run actual YOLOv11 inference
-        results = model.predict(source=image, imgsz=640, conf=0.25)
+        results = model.predict(source=image, imgsz=640, conf=0.15, device="cpu")
         
         for result in results:
             boxes = result.boxes
@@ -136,8 +173,19 @@ def run_inference(image_input: Union[str, bytes]) -> Dict[str, Any]:
                     cv2.putText(annotated_image, text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
 
     else:
+        if not ALLOW_SIMULATION:
+            raise ModelNotAvailableError(MODEL_LOAD_ERROR or "Model not loaded and reason unknown")
+            
+        import logging
+        logging.error("!!! PRODUCTION WARNING !!! Simulated defect data is being returned instead of real inference. MUST NOT BE USED IN PRODUCTION!")
+        
         # SIMULATION MODE
-        print("Running in simulation mode, generating fake defects.")
+        print("\n" + "!" * 60)
+        print("!!! PRODUCTION WARNING !!! CRITICAL WARNING: Running in simulation mode!")
+        print("This fabricates defect detections and MUST NOT be used in production.")
+        print("!" * 60 + "\n")
+        
+        is_simulated = True
         labels = ["crack", "shatter", "fracture", "scuff"]
         num_defects = random.randint(1, 3)
         
@@ -174,5 +222,6 @@ def run_inference(image_input: Union[str, bytes]) -> Dict[str, Any]:
 
     return {
         "defects": results_list,
-        "annotated_image": annotated_image
+        "annotated_image": annotated_image,
+        "simulated": is_simulated
     }
